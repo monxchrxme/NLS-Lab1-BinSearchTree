@@ -3,7 +3,7 @@ project(tree_lab VERSION 1.0 LANGUAGES CXX)
 
 add_library(tree_lab INTERFACE)
 target_include_directories(tree_lab INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_compile_features(tree_lab INTERFACE cxx_std_20)
+target_compile_features(tree_lab INTERFACE cxx_std_23)
 
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
     set(tree_lab_standalone ON)

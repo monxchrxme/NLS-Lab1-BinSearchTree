@@ -36,10 +36,10 @@ TEST(DynamicArray, GrowthAccessAndSelfReferencingAppend) {
     DynamicArray<std::string> array;
     EXPECT_TRUE(array.empty());
     EXPECT_EQ(array.begin(), array.end());
-    EXPECT_THROW(array.pop_back(), std::out_of_range);
-    EXPECT_THROW(array.back(), std::out_of_range);
-    EXPECT_THROW(std::as_const(array).back(), std::out_of_range);
-    EXPECT_THROW(array.at(0), std::out_of_range);
+    EXPECT_FALSE(array.pop_back());
+    EXPECT_FALSE(array.try_back());
+    EXPECT_FALSE(std::as_const(array).try_back());
+    EXPECT_FALSE(array.try_at(0));
     array.push_back("first");
     array.push_back(array[0]); // alias survives reallocation
     std::size_t expansions = 0;
@@ -51,7 +51,7 @@ TEST(DynamicArray, GrowthAccessAndSelfReferencingAppend) {
     EXPECT_LT(expansions, 12U);
     EXPECT_EQ(array[0], "first");
     EXPECT_EQ(std::as_const(array)[1], "first");
-    EXPECT_THROW(array[array.size()], std::out_of_range);
+    EXPECT_FALSE(array.try_at(array.size()));
     EXPECT_EQ(array.back(), "999");
     array.pop_back();
     EXPECT_EQ(std::as_const(array).back(), "998");
@@ -223,8 +223,8 @@ TEST(DynamicArray, ThrowingMoveOnlyElementsRemainDestructibleAndReusable) {
 
 TEST(Stack, LargeLifoCopyAndMove) {
     Stack<int> stack;
-    EXPECT_THROW(stack.pop(), std::out_of_range);
-    EXPECT_THROW(std::as_const(stack).top(), std::out_of_range);
+    EXPECT_FALSE(stack.pop());
+    EXPECT_FALSE(std::as_const(stack).try_top());
     for (int i = 0; i < 100000; ++i) { stack.push(i); }
     auto copy = stack;
     copy.pop();
@@ -245,8 +245,8 @@ TEST(Stack, LargeLifoCopyAndMove) {
 
 TEST(Queue, WrappedGrowthCopyAndMoveKeepLogicalOrder) {
     Queue<int> queue;
-    EXPECT_THROW(queue.front(), std::out_of_range);
-    EXPECT_THROW(queue.pop(), std::out_of_range);
+    EXPECT_FALSE(queue.try_front());
+    EXPECT_FALSE(queue.pop());
     for (int i = 0; i < 8; ++i) { queue.push(i); }
     for (int i = 0; i < 5; ++i) { EXPECT_EQ(queue.front(), i); queue.pop(); }
     for (int i = 8; i < 13; ++i) { queue.push(i); }
@@ -271,7 +271,7 @@ TEST(Queue, WrappedGrowthCopyAndMoveKeepLogicalOrder) {
     EXPECT_EQ(queue.size(), 1U);
     EXPECT_EQ(assigned.front(), 5);
     queue.clear();
-    EXPECT_THROW(std::as_const(queue).front(), std::out_of_range);
+    EXPECT_FALSE(std::as_const(queue).try_front());
 }
 
 TEST(Queue, InitialCapacityAndMoveGrowth) {
@@ -416,4 +416,45 @@ TEST(DynamicArray, ThrowingMoveAssignmentDoesNotFallBackToCopying) {
     EXPECT_EQ(array.size(), 2U);
     EXPECT_EQ(array[0].value, 1);
     EXPECT_EQ(array[1].value, 2);
+}
+
+TEST(Containers, CheckedAccessProvidesBorrowedMutableAndConstReferences) {
+    DynamicArray<int> array;
+    EXPECT_FALSE(array.try_at(0));
+    EXPECT_FALSE(std::as_const(array).try_at(0));
+    EXPECT_FALSE(array.try_back());
+    EXPECT_FALSE(std::as_const(array).try_back());
+    EXPECT_FALSE(array.pop_back());
+    array.push_back(1);
+    auto slot = array.try_at(0);
+    ASSERT_TRUE(slot);
+    slot->get() = 2;
+    EXPECT_EQ(std::as_const(array).try_at(0)->get(), 2);
+    EXPECT_EQ(&array.try_back()->get(), &std::as_const(array).try_back()->get());
+    EXPECT_TRUE(array.pop_back());
+    EXPECT_FALSE(array.pop_back());
+
+    Stack<int> stack;
+    EXPECT_FALSE(stack.try_top());
+    EXPECT_FALSE(std::as_const(stack).try_top());
+    EXPECT_FALSE(stack.pop());
+    stack.push(3);
+    auto top = stack.try_top();
+    ASSERT_TRUE(top);
+    top->get() = 4;
+    EXPECT_EQ(std::as_const(stack).try_top()->get(), 4);
+    EXPECT_TRUE(stack.pop());
+    EXPECT_FALSE(stack.pop());
+
+    Queue<int> queue;
+    EXPECT_FALSE(queue.try_front());
+    EXPECT_FALSE(std::as_const(queue).try_front());
+    EXPECT_FALSE(queue.pop());
+    queue.push(5);
+    auto front = queue.try_front();
+    ASSERT_TRUE(front);
+    front->get() = 6;
+    EXPECT_EQ(std::as_const(queue).try_front()->get(), 6);
+    EXPECT_TRUE(queue.pop());
+    EXPECT_FALSE(queue.pop());
 }

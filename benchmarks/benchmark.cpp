@@ -49,7 +49,11 @@ Options parse_options(int argc, char** argv) {
         if (++i >= argc) { throw std::invalid_argument("Missing value for " + key); }
         const std::string value = argv[i];
         if (key == "--output") { options.output = value; }
-        else if (key == "--max-seconds") { options.max_seconds = ValueCodec<double>::decode(value); }
+        else if (key == "--max-seconds") {
+            const auto seconds = ValueCodec<double>::decode(value);
+            if (!seconds) throw std::invalid_argument("--max-seconds: " + std::string(seconds.error().message));
+            options.max_seconds = *seconds;
+        }
         else if (key == "--max-n") { options.max_n = parse_size(value); }
         else if (key == "--repeats") { options.repeats = parse_size(value); }
         else if (key == "--sorted-max") { options.sorted_max = parse_size(value); }

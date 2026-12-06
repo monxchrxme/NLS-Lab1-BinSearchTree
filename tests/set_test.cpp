@@ -33,7 +33,7 @@ TEST(Set, BasicOperationsAndValueSemantics) {
 }
 
 TEST(Set, IteratorsUseTreeTraversalOrders) {
-    const OrderedSet<int, std::greater<int>> set{4, 2, 6, 1, 3, 5, 7, 4};
+    const OrderedSet<int> set({4, 2, 6, 1, 3, 5, 7, 4}, std::greater<int>{});
     std::vector<int> visited;
     for (const auto& value : set) {
         static_assert(std::is_same_v<decltype(value), const int&>);
@@ -81,7 +81,7 @@ TEST(Set, AlgebraAndCompoundOperators) {
 TEST(Set, InclusionEqualityAndEmptySets) {
     const OrderedSet<int> a{2, 1, 3}, b{1, 3, 2}, small{1, 3}, empty;
     EXPECT_EQ(a, b);
-    EXPECT_NE(a.to_string(), b.to_string());
+    EXPECT_NE(a.to_string().value(), b.to_string().value());
     EXPECT_NE(a, small);
     EXPECT_TRUE(small <= a);
     EXPECT_TRUE(a >= small);
@@ -110,9 +110,9 @@ TEST(Set, MapWhereReduce) {
 
 TEST(Set, SerializationAndStreamsPreserveStructure) {
     const OrderedSet<int> set{2, 1, 3};
-    EXPECT_EQ(set.to_string(), "SET1 TREE1 \"2\" \"1\" # # \"3\" # #");
-    auto copy = OrderedSet<int>::from_string(set.to_string());
-    EXPECT_EQ(copy.to_string(), set.to_string());
+    EXPECT_EQ(set.to_string().value(), "SET1 TREE1 \"2\" \"1\" # # \"3\" # #");
+    auto copy = OrderedSet<int>::from_string(set.to_string().value()).value();
+    EXPECT_EQ(copy.to_string().value(), set.to_string().value());
     std::stringstream stream;
     stream << set << ' ' << OrderedSet<int>{};
     OrderedSet<int> first, second{1};
@@ -120,34 +120,42 @@ TEST(Set, SerializationAndStreamsPreserveStructure) {
     EXPECT_FALSE(stream.fail());
     EXPECT_EQ(first, set);
     EXPECT_TRUE(second.empty());
-    EXPECT_TRUE(OrderedSet<int>::from_string("SET1 TREE1 #").empty());
+    EXPECT_TRUE(OrderedSet<int>::from_string("SET1 TREE1 #").value().empty());
 }
 
 TEST(Set, InvalidInputDoesNotChangeExistingSet) {
-    for (const auto& text : {"", "TREE1 #", "SET2 TREE1 #", "SET1 TREE1 # junk",
-                             "SET1 TREE1 \"1\" #", "SET1 TREE1 \"1\" \"1\" # # #"}) {
-        EXPECT_THROW(OrderedSet<int>::from_string(text), std::invalid_argument);
+    using Errors = SerializationErrors;
+    const std::pair<const char*, SerializationError> invalid[]{
+        {"", Errors::unexpected_eof}, {"TREE1 #", Errors::invalid_format},
+        {"SET2 TREE1 #", Errors::invalid_format}, {"SET1 TREE1 # junk", Errors::trailing_data},
+        {"SET1 TREE1 \"1\" #", Errors::unexpected_eof},
+        {"SET1 TREE1 \"1\" \"1\" # # #", Errors::invalid_bst_ordering},
+    };
+    for (const auto& [text, error] : invalid) {
+        const auto result = OrderedSet<int>::from_string(text);
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error().code, error.code);
     }
     OrderedSet<int> set{3, 2, 4};
-    const auto before = set.to_string();
+    const auto before = set.to_string().value();
     std::istringstream in("SET1 TREE1 \"1\" #");
     in >> set;
     EXPECT_TRUE(in.fail());
-    EXPECT_EQ(set.to_string(), before);
+    EXPECT_EQ(set.to_string().value(), before);
     std::istringstream throwing("SET1 TREE1 bad");
     throwing.exceptions(std::ios::failbit);
     EXPECT_THROW(throwing >> set, std::ios_base::failure);
-    EXPECT_EQ(set.to_string(), before);
+    EXPECT_EQ(set.to_string().value(), before);
 }
 
 TEST(Set, StringsDoublesAndStudents) {
     OrderedSet<std::string> strings{"hello world", "#", "", "a\"b\\c"};
-    EXPECT_EQ(OrderedSet<std::string>::from_string(strings.to_string()), strings);
+    EXPECT_EQ(OrderedSet<std::string>::from_string(strings.to_string().value()).value(), strings);
     OrderedSet<double> doubles{0.1, -2.5, 1.0 / 3};
-    EXPECT_EQ(OrderedSet<double>::from_string(doubles.to_string()), doubles);
-    OrderedSet<Student> students{Student(2, "Пётр", "2005-01-02"), Student(1, "Анна", "2005-03-04")};
-    EXPECT_EQ(OrderedSet<Student>::from_string(students.to_string()), students);
-    EXPECT_EQ(students.map([](const Student& s) { return Student(1, s.name(), s.birth_date()); }).size(), 1U);
+    EXPECT_EQ(OrderedSet<double>::from_string(doubles.to_string().value()).value(), doubles);
+    OrderedSet<Student> students{Student::create(2, "Пётр", "2005-01-02").value(), Student::create(1, "Анна", "2005-03-04").value()};
+    EXPECT_EQ(OrderedSet<Student>::from_string(students.to_string().value()).value(), students);
+    EXPECT_EQ(students.map([](const Student& s) { return Student::create(1, s.name(), s.birth_date()).value(); }).size(), 1U);
 }
 
 struct SetComplexLess {
@@ -157,11 +165,11 @@ struct SetComplexLess {
 };
 
 TEST(Set, ComplexComparatorAndAlgebra) {
-    using Set = OrderedSet<std::complex<double>, SetComplexLess>;
-    Set a{{1, 2}, {3, 4}}, b{{3, 4}, {5, 6}};
+    using Set = OrderedSet<std::complex<double>>;
+    Set a({{1, 2}, {3, 4}}, SetComplexLess{}), b({{3, 4}, {5, 6}}, SetComplexLess{});
     EXPECT_EQ((a | b).size(), 3U);
-    EXPECT_EQ(a & b, (Set{{3, 4}}));
-    EXPECT_EQ(Set::from_string(a.to_string()), a);
+    EXPECT_EQ(a & b, (Set({{3, 4}}, SetComplexLess{})));
+    EXPECT_EQ(Set::from_string(a.to_string().value(), SetComplexLess{}).value(), a);
 }
 
 struct SetDirectionCompare {
@@ -170,34 +178,34 @@ struct SetDirectionCompare {
 };
 
 TEST(Set, SwapExchangesComparatorAndContents) {
-    using Set = OrderedSet<int, SetDirectionCompare>;
+    using Set = OrderedSet<int>;
 
     Set left({1, 2}, SetDirectionCompare{false});
     Set right({3, 4, 5}, SetDirectionCompare{true});
     left.swap(right);
 
-    EXPECT_TRUE(left.key_comp().descending);
-    EXPECT_FALSE(right.key_comp().descending);
+    EXPECT_TRUE(left.key_comp()(2, 1));
+    EXPECT_FALSE(right.key_comp()(2, 1));
     EXPECT_EQ(left, (Set{3, 4, 5}));
     EXPECT_EQ(right, (Set{1, 2}));
 }
 
 TEST(Set, StatefulComparatorIsPreservedByAlgebraAndInput) {
-    using Set = OrderedSet<int, SetDirectionCompare>;
+    using Set = OrderedSet<int>;
     Set a({2, 1, 3}, SetDirectionCompare{true});
     Set b({3, 4}, SetDirectionCompare{true});
     auto combined = a | b;
-    EXPECT_TRUE(combined.key_comp().descending);
-    EXPECT_TRUE((a & b).key_comp().descending);
-    EXPECT_TRUE((a - b).key_comp().descending);
-    EXPECT_TRUE(a.map([](int x) { return -x; }).key_comp().descending);
+    EXPECT_TRUE(combined.key_comp()(2, 1));
+    EXPECT_TRUE((a & b).key_comp()(2, 1));
+    EXPECT_TRUE((a - b).key_comp()(2, 1));
+    EXPECT_TRUE(a.map([](int x) { return -x; }).key_comp()(2, 1));
     EXPECT_EQ(combined.reduce([](int x, std::string acc) { return acc + std::to_string(x); }, std::string{}), "4321");
-    EXPECT_EQ(Set::from_string(a.to_string(), SetDirectionCompare{true}), a);
+    EXPECT_EQ(Set::from_string(a.to_string().value(), SetDirectionCompare{true}).value(), a);
     Set restored(SetDirectionCompare{true});
-    std::istringstream in(a.to_string());
+    std::istringstream in(a.to_string().value());
     in >> restored;
     EXPECT_EQ(restored, a);
-    EXPECT_EQ(restored.to_string(), a.to_string());
+    EXPECT_EQ(restored.to_string().value(), a.to_string().value());
 }
 
 TEST(Set, RandomAlgebraMatchesStandardSets) {
@@ -220,4 +228,14 @@ TEST(Set, RandomAlgebraMatchesStandardSets) {
             EXPECT_EQ(subtracted.contains(value), a_ref.contains(value) && !b_ref.contains(value));
         }
     }
+}
+
+TEST(Set, AlgebraAllowsOppositeSortDirectionsForEquivalentKeys) {
+    const OrderedSet<int> left({2, 1, 3}, std::greater<int>{});
+    const OrderedSet<int> right{1, 2, 3};
+    EXPECT_EQ(left, right);
+    EXPECT_TRUE(left <= right);
+    EXPECT_TRUE(right >= left);
+    const auto united = left | right;
+    EXPECT_EQ(std::vector<int>(united.begin(), united.end()), (std::vector{3, 2, 1}));
 }

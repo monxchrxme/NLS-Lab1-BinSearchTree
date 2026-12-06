@@ -1,9 +1,12 @@
 #pragma once
 
+#include <cassert>
 #include <cstddef>
+#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -77,27 +80,46 @@ public:
     T* end() noexcept { return begin() + size_; }
     const T* end() const noexcept { return begin() + size_; }
 
-    T& at(std::size_t index) {
-        if (index >= size_) throw std::out_of_range("DynamicArray index");
+    // The index must be below size(); use try_at() to check external input
+    T& operator[](std::size_t index) {
+        assert(index < size_);
         return data_[index];
     }
 
-    const T& at(std::size_t index) const {
-        if (index >= size_) throw std::out_of_range("DynamicArray index");
+    const T& operator[](std::size_t index) const {
+        assert(index < size_);
         return data_[index];
     }
 
-    T& operator[](std::size_t index) { return at(index); }
-    const T& operator[](std::size_t index) const { return at(index); }
+    std::optional<std::reference_wrapper<T>> try_at(std::size_t index) {
+        if (index >= size_) return std::nullopt;
+        return std::ref(data_[index]);
+    }
 
+    std::optional<std::reference_wrapper<const T>> try_at(std::size_t index) const {
+        if (index >= size_) return std::nullopt;
+        return std::cref(data_[index]);
+    }
+
+    // Requires a nonempty array; use try_back() if it might be empty
     T& back() {
-        if (empty()) throw std::out_of_range("Empty DynamicArray");
+        assert(!empty());
         return data_[size_ - 1];
     }
 
     const T& back() const {
-        if (empty()) throw std::out_of_range("Empty DynamicArray");
+        assert(!empty());
         return data_[size_ - 1];
+    }
+
+    std::optional<std::reference_wrapper<T>> try_back() {
+        if (empty()) return std::nullopt;
+        return std::ref(back());
+    }
+
+    std::optional<std::reference_wrapper<const T>> try_back() const {
+        if (empty()) return std::nullopt;
+        return std::cref(back());
     }
 
     void reserve(std::size_t count) {
@@ -131,10 +153,11 @@ public:
         ++size_;
     }
 
-    void pop_back() {
-        if (empty()) throw std::out_of_range("Empty DynamicArray");
+    bool pop_back() {
+        if (empty()) return false;
         data_[size_ - 1] = T{};
         --size_;
+        return true;
     }
 
     void clear() {

@@ -1,8 +1,11 @@
 #pragma once
 
+#include <cassert>
 #include <cstddef>
+#include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -82,21 +85,33 @@ public:
         ++size_;
     }
     
-    void pop() {
-        if (empty()) throw std::out_of_range("Empty Queue");
+    bool pop() {
+        if (empty()) return false;
         slots_[head_] = T{};
         head_ = index(1);
         --size_;
+        return true;
     }
 
+    // Requires a nonempty queue; use try_front() if it might be empty
     T& front() {
-        if (empty()) throw std::out_of_range("Empty Queue");
+        assert(!empty());
         return slots_[head_];
     }
 
     const T& front() const {
-        if (empty()) throw std::out_of_range("Empty Queue");
+        assert(!empty());
         return slots_[head_];
+    }
+
+    std::optional<std::reference_wrapper<T>> try_front() {
+        if (empty()) return std::nullopt;
+        return std::ref(front());
+    }
+
+    std::optional<std::reference_wrapper<const T>> try_front() const {
+        if (empty()) return std::nullopt;
+        return std::cref(front());
     }
 
     bool empty() const noexcept { return size_ == 0; }

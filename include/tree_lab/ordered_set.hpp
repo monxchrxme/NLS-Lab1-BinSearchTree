@@ -2,18 +2,37 @@
 
 #include "search_tree.hpp"
 
-template <typename T, typename Compare = std::less<T>>
+template <typename T>
 class OrderedSet {
-private:
-    SearchTree<T, Compare> tree_;
+public:
+    using Compare = typename SearchTree<T>::Compare;
 
-    explicit OrderedSet(SearchTree<T, Compare> tree) : tree_(std::move(tree)) {}
+private:
+    SearchTree<T> tree_;
+
+    explicit OrderedSet(SearchTree<T> tree) : tree_(std::move(tree)) {}
+
+    static SerializationResult<OrderedSet> read_set(std::istream& in, Compare compare) {
+        if (auto format = read_format(in, "SET1"); !format) return std::unexpected(format.error());
+        auto tree = SearchTree<T>::read_tree(in, std::move(compare));
+        if (!tree) return std::unexpected(tree.error());
+        return OrderedSet(std::move(*tree));                 
+    }
+
+    SerializationResult<void> write_set(std::ostream& out) const {
+        if (!(out << "SET1 ")) return std::unexpected(SerializationErrors::stream_error);
+        return tree_.write_tree(out);
+    }
 
 public:
-    using const_iterator = typename SearchTree<T, Compare>::const_iterator;
+    using const_iterator = typename SearchTree<T>::const_iterator;
 
-    explicit OrderedSet(Compare compare = Compare{}) : tree_(std::move(compare)) {}
-    OrderedSet(std::initializer_list<T> values, Compare compare = Compare{})
+    OrderedSet() = default;
+    explicit OrderedSet(Compare compare) : tree_(std::move(compare)) {}
+    OrderedSet(std::initializer_list<T> values)
+        requires std::default_initializable<SearchTree<T>>
+        : tree_(values) {}
+    OrderedSet(std::initializer_list<T> values, Compare compare)
         : tree_(values, std::move(compare)) {}
 
     bool insert(const T& value) { return tree_.insert(value); }
@@ -28,7 +47,7 @@ public:
     bool empty() const noexcept { return tree_.empty(); }
     void clear() noexcept { tree_.clear(); }
     const Compare& key_comp() const noexcept { return tree_.key_comp(); }
-    void swap(OrderedSet& other) { tree_.swap(other.tree_); }
+    void swap(OrderedSet& other) noexcept { tree_.swap(other.tree_); }
 
     const_iterator begin() const { return tree_.begin(); }
     const_iterator end() const { return tree_.end(); }
@@ -83,17 +102,19 @@ public:
 
     bool contains_subset(const OrderedSet& other) const { return other.is_subset_of(*this); }
 
-    std::string to_string() const { return "SET1 " + tree_.to_string(); }
+    [[nodiscard]] SerializationResult<std::string> to_string() const {
+        std::ostringstream out;
+        if (auto written = write_set(out); !written) return std::unexpected(written.error());
+        return out.str();
+    }
 
-    static OrderedSet from_string(const std::string& text, Compare compare = Compare{}) {
+    [[nodiscard]] static SerializationResult<OrderedSet>
+    from_string(const std::string& text, Compare compare = std::less<T>{}) {
         std::istringstream in(text);
-        read_format(in, "SET1");
-        SearchTree<T, Compare> tree(std::move(compare));
-        if (!(in >> tree)) {
-            throw std::invalid_argument("Invalid set data");
-        }
-        require_text_end(in);
-        return OrderedSet(std::move(tree));
+        auto result = read_set(in, std::move(compare));
+        if (!result) return result;
+        if (auto end = require_text_end(in); !end) return std::unexpected(end.error());
+        return result;
     }
 
     friend OrderedSet operator|(const OrderedSet& left, const OrderedSet& right) {
@@ -108,17 +129,17 @@ public:
 
     OrderedSet& operator|=(const OrderedSet& other) {
         auto result = *this | other;
-        *this = std::move(result);
+        swap(result);
         return *this;
     }
     OrderedSet& operator&=(const OrderedSet& other) {
         auto result = *this & other;
-        *this = std::move(result);
+        swap(result);
         return *this;
     }
     OrderedSet& operator-=(const OrderedSet& other) {
         auto result = *this - other;
-        *this = std::move(result);
+        swap(result);
         return *this;
     }
     friend bool operator==(const OrderedSet& left, const OrderedSet& right) {
@@ -129,16 +150,15 @@ public:
     friend bool operator>=(const OrderedSet& left, const OrderedSet& right) { return right <= left; }
 
     friend std::ostream& operator<<(std::ostream& out, const OrderedSet& set) {
-        return out << "SET1 " << set.tree_;
+        if (!set.write_set(out)) out.setstate(std::ios::failbit);
+        return out;
     }
+
     friend std::istream& operator>>(std::istream& in, OrderedSet& set) {
-        try {
-            read_format(in, "SET1");
-            SearchTree<T, Compare> tree(set.key_comp());
-            if (in >> tree) {
-                set.tree_ = std::move(tree);
-            }
-        } catch (const std::invalid_argument&) {
+        auto replacement = read_set(in, set.key_comp());
+        if (replacement) {
+            set.swap(*replacement);
+        } else {
             in.setstate(std::ios::failbit);
         }
         return in;

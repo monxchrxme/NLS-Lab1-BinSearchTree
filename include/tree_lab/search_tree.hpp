@@ -4,12 +4,15 @@
 #include "stack.hpp"
 #include "value_codec.hpp"
 
+#include <concepts>
 #include <cstddef>
 #include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <stdexcept>
+#include <type_traits>
 #include <utility>
 
 enum class TraversalOrder {
@@ -28,15 +31,45 @@ enum class TreeBranch {
     right 
 };
 
-template <typename T, typename Compare = std::less<T>>
+template <typename K, typename V>
+struct Entry {
+    K key;
+    V value;
+
+    friend bool operator==(const Entry&, const Entry&) = default;
+};
+
+template <typename T>
+class OrderedSet;
+
+template <typename K, typename V = void>
 class SearchTree {
+public:
+    using key_type = K;
+    using mapped_type = V;
+    using value_type = std::conditional_t<std::is_void_v<V>, K, Entry<K, V>>;
+    using Compare = std::function<bool(const K&, const K&)>;
+
 private:
+    template <typename T>
+    friend class OrderedSet;
+
+    static constexpr const char* format_id_ = std::is_void_v<V> ? "TREE1" : "TREE2";
+
+    static const K& key_of(const value_type& item) noexcept {
+        if constexpr (std::is_void_v<V>) {
+            return item;
+        } else {
+            return item.key;
+        }
+    }
+
     struct Node {
-        T value;
+        value_type value;
         std::shared_ptr<Node> left{nullptr};
         std::shared_ptr<Node> right{nullptr};
 
-        explicit Node(T item) : value(std::move(item)) {}
+        explicit Node(value_type item) : value(std::move(item)) {}
     };
 
     using NodePtr = std::shared_ptr<Node>;
@@ -60,12 +93,13 @@ private:
     NodePtr root_ = nullptr;
     std::size_t size_ = 0;
 
-    NodePtr find_node(const T& value) const {
+    NodePtr find_node(const K& key) const {
         auto current = root_;
         while (current) {
-            if (compare_(value, current->value)) {
+            const auto& current_key = key_of(current->value);
+            if (compare_(key, current_key)) {
                 current = current->left;
-            } else if (compare_(current->value, value)) {
+            } else if (compare_(current_key, key)) {
                 current = current->right;
             } else {
                 return current;
@@ -76,15 +110,17 @@ private:
 
     template <typename U>
     bool insert_value(U&& value) {
+        const auto& key = key_of(value);
         auto current = root_;
         NodePtr parent;
         bool is_left = false;
         while (current) {
             parent = current;
-            if (compare_(value, current->value)) {
+            const auto& current_key = key_of(current->value);
+            if (compare_(key, current_key)) {
                 is_left = true;
                 current = current->left;
-            } else if (compare_(current->value, value)) {
+            } else if (compare_(current_key, key)) {
                 is_left = false;
                 current = current->right;
             } else {
@@ -133,9 +169,25 @@ private:
         return result;
     }
 
-    static SearchTree read_tree(std::istream& in, Compare compare) {
-        read_format(in, "TREE1");
+    static SerializationResult<std::optional<value_type>> read_item(std::istream& in) {
+        auto key = read_value<K>(in);
+        if constexpr (std::is_void_v<V>) {
+            return key;
+        } else {
+            if (!key) return std::unexpected(key.error());
+            if (!*key) return std::optional<value_type>{};
+            auto value = read_value<V>(in);
+            if (!value) return std::unexpected(value.error());
+            if (!*value) return std::unexpected(SerializationErrors::missing_field);
+            return std::optional<value_type>{value_type{std::move(**key), std::move(**value)}};
+        }
+    }
+
+    static SerializationResult<SearchTree> read_tree(std::istream& in, Compare compare) {
         SearchTree result(std::move(compare));
+        if (auto format = read_format(in, format_id_); !format) {
+            return std::unexpected(format.error());
+        }
         struct Pending {
             NodePtr parent;
             bool is_left;
@@ -147,15 +199,16 @@ private:
         while (!pending.empty()) {
             const auto [parent, is_left, lower, upper] = std::move(pending.top());
             pending.pop();
-            auto value = read_value<T>(in);
-            if (!value) {
-                continue;
+            auto value = read_item(in);
+            if (!value) return std::unexpected(value.error());
+            if (!*value) continue;
+
+            const auto& key = key_of(**value);
+            if ((lower && !result.compare_(key_of(lower->value), key)) ||
+                (upper && !result.compare_(key, key_of(upper->value)))) {
+                return std::unexpected(SerializationErrors::invalid_bst_ordering);
             }
-            if ((lower && !result.compare_(lower->value, *value)) ||
-                (upper && !result.compare_(*value, upper->value))) {
-                throw std::invalid_argument("Invalid BST ordering or duplicate key");
-            }
-            auto node = std::make_shared<Node>(std::move(*value));
+            auto node = std::make_shared<Node>(std::move(**value));
             if (!parent) {
                 result.root_ = node;
             } else if (is_left) {
@@ -168,6 +221,32 @@ private:
             pending.push({node, true, lower, node});
         }
         return result;
+    }
+
+    SerializationResult<void> write_tree(std::ostream& out) const {
+        if (!(out << format_id_)) return std::unexpected(SerializationErrors::stream_error);
+        Stack<NodePtr> pending;
+        pending.push(root_);
+        while (!pending.empty()) {
+            const auto node = std::move(pending.top());
+            pending.pop();
+            if (!(out << ' ')) return std::unexpected(SerializationErrors::stream_error);
+            if (!node) {
+                if (!(out << '#')) return std::unexpected(SerializationErrors::stream_error);
+                continue;
+            }
+
+            auto key = write_value(out, key_of(node->value));
+            if (!key) return key;
+            if constexpr (!std::is_void_v<V>) {
+                if (!(out << ' ')) return std::unexpected(SerializationErrors::stream_error);
+                auto value = write_value(out, node->value.value);
+                if (!value) return value;
+            }
+            pending.push(node->right);
+            pending.push(node->left);
+        }
+        return {};
     }
 
 public:
@@ -219,10 +298,10 @@ public:
 
     public:
         using iterator_category = std::input_iterator_tag;
-        using value_type = T;
+        using value_type = typename SearchTree::value_type;
         using difference_type = std::ptrdiff_t;
-        using pointer = const T*;
-        using reference = const T&;
+        using pointer = const value_type*;
+        using reference = const value_type&;
 
         const_iterator() = default;
 
@@ -269,6 +348,7 @@ public:
         const_iterator end() const { return {}; }
     };
 
+    // Keep the tree alive and start a new traversal after a structural change
     ValueRange values(TraversalOrder order) const & {
         if (order == TraversalOrder::breadth_first) return ValueRange(*this, nullptr);
 
@@ -284,16 +364,29 @@ public:
     const_iterator begin() const { return values(TraversalOrder::left_root_right).begin(); }
     const_iterator end() const { return {}; }
 
-    explicit SearchTree(Compare compare = Compare{}) : compare_(std::move(compare)) {}
+    SearchTree() requires std::predicate<std::less<>, const K&, const K&>
+        : SearchTree(std::less<K>{}) {}
 
-    SearchTree(std::initializer_list<T> values, Compare compare = Compare{})
+    // The comparator must define a stable strict weak ordering for stored keys.
+    explicit SearchTree(Compare compare) : compare_(std::move(compare)) {
+        if (!compare_) throw std::invalid_argument("Comparator must not be empty");
+    }
+
+    SearchTree(std::initializer_list<value_type> values)
+        requires (std::predicate<std::less<>, const K&, const K&> &&
+                  std::is_copy_constructible_v<value_type>)
+        : SearchTree(values, std::less<K>{}) {}
+
+    SearchTree(std::initializer_list<value_type> values, Compare compare)
+        requires std::is_copy_constructible_v<value_type>
         : SearchTree(std::move(compare)) {
         for (const auto& value : values) {
             insert(value);
         }
     }
 
-    SearchTree(const SearchTree& other) : SearchTree(other.compare_) {
+    SearchTree(const SearchTree& other) requires std::is_copy_constructible_v<value_type>
+        : SearchTree(other.compare_) {
         auto copy = other.copy_subtree(other.root_);
         root_ = std::move(copy.root_);
         size_ = std::exchange(copy.size_, 0);
@@ -303,7 +396,7 @@ public:
         : compare_(other.compare_), root_(std::move(other.root_)),
           size_(std::exchange(other.size_, 0)) {}
 
-    SearchTree& operator=(const SearchTree& other) {
+    SearchTree& operator=(const SearchTree& other) requires std::is_copy_constructible_v<value_type> {
         if (this != &other) {
             auto copy = other.copy_subtree(other.root_);
             clear();
@@ -327,12 +420,10 @@ public:
 
     ~SearchTree() noexcept { clear(); }
 
-    void swap(SearchTree& other) {
-        if (this == &other) return;
-        using std::swap;
-        swap(compare_, other.compare_);
+    void swap(SearchTree& other) noexcept {
+        compare_.swap(other.compare_);
         root_.swap(other.root_);
-        swap(size_, other.size_);
+        std::swap(size_, other.size_);
     }
 
     const Compare& key_comp() const noexcept { return compare_; }
@@ -355,28 +446,47 @@ public:
         size_ = 0;
     }
 
-    bool insert(const T& value) { return insert_value(value); }
-    bool insert(T&& value) { return insert_value(std::move(value)); }
+    bool insert(const value_type& value) requires std::is_copy_constructible_v<value_type> {
+        return insert_value(value);
+    }
+    bool insert(value_type&& value) { return insert_value(std::move(value)); }
 
-    std::optional<std::reference_wrapper<const T>> find(const T& value) const {
-        const auto node = find_node(value);
-        // std::reference_wrapper<const T> 
+    // The returned references borrow the value until its node is erased or destroyed
+    std::optional<std::reference_wrapper<const value_type>> find(const K& key) const {
+        const auto node = find_node(key);
         if (node) { return std::cref(node->value); }
         return std::nullopt;
     }
 
-    bool contains(const T& value) const { 
-        return find_node(value) != nullptr; 
+    template <typename U = V>
+        requires (!std::is_void_v<U> && std::is_same_v<U, V>)
+    std::optional<std::reference_wrapper<U>> find_value(const K& key) {
+        const auto node = find_node(key);
+        if (node) return std::ref(node->value.value);
+        return std::nullopt;
     }
 
-    bool erase(const T& value) {
+    template <typename U = V>
+        requires (!std::is_void_v<U> && std::is_same_v<U, V>)
+    std::optional<std::reference_wrapper<const U>> find_value(const K& key) const {
+        const auto node = find_node(key);
+        if (node) return std::cref(node->value.value);
+        return std::nullopt;
+    }
+
+    bool contains(const K& key) const {
+        return find_node(key) != nullptr;
+    }
+
+    bool erase(const K& key) {
         auto current = root_;
         NodePtr parent;
         while (current) {
-            if (compare_(value, current->value)) {
+            const auto& current_key = key_of(current->value);
+            if (compare_(key, current_key)) {
                 parent = current;
                 current = current->left;
-            } else if (compare_(current->value, value)) {
+            } else if (compare_(current_key, key)) {
                 parent = current;
                 current = current->right;
             } else {
@@ -422,7 +532,7 @@ public:
     template <typename Function>
     void for_each(Function&& function,
                   TraversalOrder order = TraversalOrder::left_root_right) const {
-        for (const T& value : values(order)) {
+        for (const value_type& value : values(order)) {
             std::invoke(function, value);
         }
     }
@@ -454,15 +564,15 @@ public:
     template <typename Function>
     SearchTree map(Function&& function) const {
         SearchTree result(compare_);
-        for_each([&](const T& value) { result.insert(std::invoke(function, value)); },
+        for_each([&](const value_type& value) { result.insert(std::invoke(function, value)); },
                  TraversalOrder::root_left_right);
         return result;
     }
 
     template <typename Predicate>
-    SearchTree where(Predicate&& predicate) const {
+    SearchTree where(Predicate&& predicate) const requires std::is_copy_constructible_v<value_type> {
         SearchTree result(compare_);
-        for_each([&](const T& value) {
+        for_each([&](const value_type& value) {
             if (std::invoke(predicate, value)) {
                 result.insert(value);
             }
@@ -472,21 +582,24 @@ public:
 
     template <typename Function, typename Accumulator>
     Accumulator reduce(Function&& function, Accumulator accumulator) const {
-        for_each([&](const T& value) {
+        for_each([&](const value_type& value) {
             accumulator = std::invoke(function, value, std::move(accumulator));
         });
         return accumulator;
     }
 
-    SearchTree subtree(const T& value) const {
-        const auto node = find_node(value);
-        if (!node) {
-            throw std::out_of_range("Subtree root not found");
-        }
+    std::optional<SearchTree> subtree(const K& key) const requires std::is_copy_constructible_v<value_type> {
+        const auto node = find_node(key);
+        if (!node) return std::nullopt;
         return copy_subtree(node);
     }
 
-    bool contains_subtree(const SearchTree& other) const {
+    // Equal keys must also be equivalent under the comparator
+    bool contains_subtree(const SearchTree& other) const
+        requires requires(const value_type& a, const value_type& b) {
+            { a == b } -> std::convertible_to<bool>;
+        }
+    {
         if (other.empty()) {
             return true;
         }
@@ -495,7 +608,7 @@ public:
             NodePtr pattern;
         };
         Stack<PendingComparison> pending;
-        pending.push({find_node(other.root_->value), other.root_});
+        pending.push({find_node(key_of(other.root_->value)), other.root_});
         while (!pending.empty()) {
             const auto [candidate, pattern] = std::move(pending.top());
             pending.pop();
@@ -514,43 +627,31 @@ public:
         return true;
     }
 
-    std::string to_string() const {
+    [[nodiscard]] SerializationResult<std::string> to_string() const {
         std::ostringstream out;
-        out << *this;
+        if (auto written = write_tree(out); !written) return std::unexpected(written.error());
         return out.str();
     }
 
-    static SearchTree from_string(const std::string& text, Compare compare = Compare{}) {
+    [[nodiscard]] static SerializationResult<SearchTree>
+    from_string(const std::string& text, Compare compare = std::less<K>{}) {
         std::istringstream in(text);
         auto result = read_tree(in, std::move(compare));
-        require_text_end(in);
+        if (!result) return result;
+        if (auto end = require_text_end(in); !end) return std::unexpected(end.error());
         return result;
     }
 
     friend std::ostream& operator<<(std::ostream& out, const SearchTree& tree) {
-        out << "TREE1";
-        Stack<NodePtr> pending;
-        pending.push(tree.root_);
-        while (!pending.empty()) {
-            const auto node = std::move(pending.top());
-            pending.pop();
-            out << ' ';
-            if (!node) {
-                out << '#';
-            } else {
-                write_value(out, node->value);
-                pending.push(node->right);
-                pending.push(node->left);
-            }
-        }
+        if (!tree.write_tree(out)) out.setstate(std::ios::failbit);
         return out;
     }
 
     friend std::istream& operator>>(std::istream& in, SearchTree& tree) {
-        try {
-            auto replacement = read_tree(in, tree.compare_);
-            tree = std::move(replacement);
-        } catch (const std::invalid_argument&) {
+        auto replacement = read_tree(in, tree.compare_);
+        if (replacement) {
+            tree.swap(*replacement);
+        } else {
             in.setstate(std::ios::failbit);
         }
         return in;
