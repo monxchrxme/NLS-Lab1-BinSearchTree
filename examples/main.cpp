@@ -247,6 +247,15 @@ void print_traversals(const SearchTree<int>& tree) {
     }
 }
 
+void print_tree_levels(const SearchTree<int>& tree) {
+    std::size_t levels = 0;
+    tree.for_each_node([&](int, std::size_t depth, TreeBranch) {
+        levels = std::max(levels, depth + 1);
+    });
+    std::cout << "Уровней: " << levels << '\n';
+    print_structure(tree);
+}
+
 void print_container_menu(bool is_tree) {
     print_heading(is_tree ? "БИНАРНОЕ ДЕРЕВО ПОИСКА — BST<int>" : "МНОЖЕСТВА — OrderedSet<int>");
     std::cout << "Работа с данными\n"
@@ -254,7 +263,8 @@ void print_container_menu(bool is_tree) {
                  "Базовые операции\n"
                  "  4. Вставка       5. Удаление    6. Поиск";
     if (is_tree) { std::cout << "   13. Все обходы"; }
-    std::cout << "\nФункциональные операции\n"
+    std::cout << "\n  16. Балансировка дерева (DSW)\n"
+                 "Функциональные операции\n"
                  "  7. map           8. where       9. reduce (сумма)\n";
     if (is_tree) {
         std::cout << "Поддеревья\n"
@@ -376,6 +386,25 @@ void run_container() {
                 break;
             }
             case 12: container.clear(); std::cout << "Контейнер очищен.\n"; break;
+            case 16:
+                print_heading("БАЛАНСИРОВКА ДЕРЕВА (DSW)");
+                if (container.size() < 2) {
+                    std::cout << "Балансировка не требуется.\n";
+                    print_container(container);
+                    break;
+                }
+                if constexpr (is_tree) {
+                    std::cout << "Элементов: " << container.size() << "\nДо балансировки\n";
+                    print_tree_levels(container);
+                    container.rebalance();
+                    std::cout << "\nПосле балансировки\n";
+                    print_tree_levels(container);
+                } else {
+                    container.rebalance();
+                    std::cout << "Внутреннее дерево сбалансировано. Состав множества сохранён.\n";
+                    print_container(container);
+                }
+                break;
             default:
                 if constexpr (is_tree) {
                     if (*command == 13) {

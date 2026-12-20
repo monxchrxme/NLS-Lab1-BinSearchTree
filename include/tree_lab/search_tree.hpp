@@ -4,6 +4,7 @@
 #include "stack.hpp"
 #include "value_codec.hpp"
 
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <functional>
@@ -138,6 +139,46 @@ private:
         }
         ++size_;
         return true;
+    }
+
+    // Right rotations turn the tree into a right chain in comparator order.
+    void make_vine() noexcept {
+        NodePtr parent;
+        auto current = root_;
+        while (current) {
+            if (!current->left) {
+                parent = std::move(current);
+                current = parent->right;
+                continue;
+            }
+
+            auto left = std::move(current->left);
+            current->left = std::move(left->right);
+            left->right = std::move(current);
+            current = std::move(left);
+            if (parent) {
+                parent->right = current;
+            } else {
+                root_ = current;
+            }
+        }
+    }
+
+    // Rotate consecutive pairs on the right chain to the left.
+    void compress(std::size_t count) noexcept {
+        NodePtr parent;
+        for (std::size_t i = 0; i < count; ++i) {
+            auto current = parent ? parent->right : root_;
+            auto right = std::move(current->right);
+            current->right = std::move(right->left);
+            right->left = std::move(current);
+            if (parent) {
+                parent->right = right;
+            } else {
+                root_ = right;
+            }
+            parent = std::move(right);
+        }
     }
 
     SearchTree copy_subtree(const NodePtr& source) const {
@@ -444,6 +485,20 @@ public:
             }
         }
         size_ = 0;
+    }
+
+    // Day–Stout–Warren: keep the nodes and their values, restart any traversals.
+    void rebalance() noexcept {
+        if (size_ < 2) return;
+        make_vine();
+
+        // Form the last level first, leaving 2^k - 1 nodes on the chain.
+        auto remaining = std::bit_floor(size_ + 1) - 1;
+        compress(size_ - remaining);
+        while (remaining > 1) {
+            remaining /= 2;
+            compress(remaining);
+        }
     }
 
     bool insert(const value_type& value) requires std::is_copy_constructible_v<value_type> {

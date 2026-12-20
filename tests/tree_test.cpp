@@ -3,6 +3,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <complex>
 #include <limits>
 #include <random>
@@ -192,6 +193,76 @@ TEST(Tree, EraseDeepSuccessorWithRightChildPreservesOtherAddresses) {
     EXPECT_TRUE(tree.erase(10));
     EXPECT_EQ(&tree.find(15).value().get(), address);
     EXPECT_EQ(tree.to_string().value(), "TREE1 \"15\" \"5\" # # \"20\" \"17\" # # \"30\" # #");
+}
+
+TEST(Tree, RebalanceLeavesEmptyAndSingleNodeTreesUnchanged) {
+    SearchTree<int> tree;
+    static_assert(noexcept(tree.rebalance()));
+    tree.rebalance();
+    EXPECT_TRUE(tree.empty());
+    tree.insert(5);
+    const auto* address = &tree.find(5).value().get();
+    tree.rebalance();
+    EXPECT_EQ(tree.size(), 1U);
+    EXPECT_EQ(&tree.find(5).value().get(), address);
+}
+
+TEST(Tree, RebalanceFillsLevelsFromLeftAndPreservesNodes) {
+    SearchTree<int> tree{1, 2, 3, 4, 5, 6, 7};
+    const auto* address = &tree.find(4).value().get();
+    tree.rebalance();
+    EXPECT_EQ(tree_values(tree, TraversalOrder::breadth_first), (std::vector{4, 2, 6, 1, 3, 5, 7}));
+    EXPECT_EQ(&tree.find(4).value().get(), address);
+
+    for (int key : {10, 8, 9}) tree.insert(key);
+    tree.rebalance();
+    EXPECT_EQ(tree.size(), 10U);
+    EXPECT_EQ(tree_values(tree), (std::vector{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}));
+    EXPECT_EQ(tree_values(tree, TraversalOrder::breadth_first),
+              (std::vector{7, 4, 9, 2, 6, 8, 10, 1, 3, 5}));
+    const auto balanced = tree.to_string().value();
+    tree.rebalance();
+    EXPECT_EQ(tree.to_string().value(), balanced);
+    EXPECT_TRUE(tree.erase(7));
+    EXPECT_TRUE(tree.insert(11));
+}
+
+TEST(Tree, RebalanceKeepsMoveOnlyPayloadsWithoutComparingKeys) {
+    int comparisons = 0;
+    SearchTree<int, std::unique_ptr<int>> tree([&](int a, int b) {
+        ++comparisons;
+        return a > b;
+    });
+    for (int key : {1, 2, 3, 4, 5}) tree.insert({key, std::make_unique<int>(key * 10)});
+    const auto* address = &tree.find_value(4).value().get();
+    comparisons = 0;
+    tree.rebalance();
+    EXPECT_EQ(comparisons, 0);
+    EXPECT_EQ(&tree.find_value(4).value().get(), address);
+    int expected = 5;
+    for (const auto& [key, value] : tree) {
+        EXPECT_EQ(key, expected--);
+        EXPECT_EQ(*value, key * 10);
+    }
+    EXPECT_EQ(expected, 0);
+}
+
+TEST(Tree, RebalanceHandlesDeepLeftChain) {
+    constexpr int count = 100000;
+    std::ostringstream text;
+    text << "TREE1";
+    for (int i = count; i > 0; --i) text << " \"" << i << '"';
+    for (int i = 0; i <= count; ++i) text << " #";
+    auto tree = SearchTree<int>::from_string(text.str()).value();
+    tree.rebalance();
+    std::size_t levels = 0;
+    std::size_t visited = 0;
+    tree.for_each_node([&](int, std::size_t depth, TreeBranch) {
+        levels = std::max(levels, depth + 1);
+        ++visited;
+    });
+    EXPECT_EQ(visited, count);
+    EXPECT_EQ(levels, 17U);
 }
 
 TEST(Tree, RandomOperationsMatchStandardSet) {

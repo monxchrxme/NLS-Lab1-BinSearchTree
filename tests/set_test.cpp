@@ -53,6 +53,16 @@ TEST(Set, IteratorsUseTreeTraversalOrders) {
     EXPECT_EQ(empty.begin(), empty.end());
 }
 
+TEST(Set, RebalancePreservesContentsAndComparatorOrder) {
+    OrderedSet<int> set({1, 2, 3, 4, 5, 6, 7}, std::greater<int>{});
+    const auto original = set;
+    set.rebalance();
+    EXPECT_EQ(set, original);
+    EXPECT_EQ(std::vector<int>(set.begin(), set.end()), (std::vector{7, 6, 5, 4, 3, 2, 1}));
+    const auto order = set.values(TraversalOrder::breadth_first);
+    EXPECT_EQ(std::vector<int>(order.begin(), order.end()), (std::vector{4, 6, 2, 7, 5, 3, 1}));
+}
+
 TEST(Set, AlgebraAndCompoundOperators) {
     OrderedSet<int> left{3, 1, 2}, right{4, 2, 3};
     EXPECT_EQ(left | right, (OrderedSet<int>{1, 2, 3, 4}));
