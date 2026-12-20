@@ -3,8 +3,8 @@
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <complex>
+#include <iterator>
 #include <limits>
 #include <random>
 #include <set>
@@ -195,6 +195,22 @@ TEST(Tree, EraseDeepSuccessorWithRightChildPreservesOtherAddresses) {
     EXPECT_EQ(tree.to_string().value(), "TREE1 \"15\" \"5\" # # \"20\" \"17\" # # \"30\" # #");
 }
 
+TEST(Tree, HeightCountsLevelsAfterChanges) {
+    SearchTree<int> tree;
+    EXPECT_EQ(tree.height(), 0U);
+    tree.insert(8);
+    EXPECT_EQ(tree.height(), 1U);
+    for (int key : {3, 10, 6, 4}) tree.insert(key);
+    EXPECT_EQ(tree.height(), 4U);
+    tree.erase(4);
+    EXPECT_EQ(tree.height(), 3U);
+    tree.clear();
+    EXPECT_EQ(tree.height(), 0U);
+
+    const SearchTree<int, std::string> names{{1, "A"}, {2, "B"}, {3, "C"}};
+    EXPECT_EQ(names.height(), 3U);
+}
+
 TEST(Tree, RebalanceLeavesEmptyAndSingleNodeTreesUnchanged) {
     SearchTree<int> tree;
     static_assert(noexcept(tree.rebalance()));
@@ -254,15 +270,10 @@ TEST(Tree, RebalanceHandlesDeepLeftChain) {
     for (int i = count; i > 0; --i) text << " \"" << i << '"';
     for (int i = 0; i <= count; ++i) text << " #";
     auto tree = SearchTree<int>::from_string(text.str()).value();
+    EXPECT_EQ(tree.height(), count);
     tree.rebalance();
-    std::size_t levels = 0;
-    std::size_t visited = 0;
-    tree.for_each_node([&](int, std::size_t depth, TreeBranch) {
-        levels = std::max(levels, depth + 1);
-        ++visited;
-    });
-    EXPECT_EQ(visited, count);
-    EXPECT_EQ(levels, 17U);
+    EXPECT_EQ(tree.height(), 17U);
+    EXPECT_EQ(std::distance(tree.begin(), tree.end()), count);
 }
 
 TEST(Tree, RandomOperationsMatchStandardSet) {

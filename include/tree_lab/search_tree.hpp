@@ -4,6 +4,7 @@
 #include "stack.hpp"
 #include "value_codec.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <concepts>
 #include <cstddef>
@@ -470,6 +471,14 @@ public:
     const Compare& key_comp() const noexcept { return compare_; }
     std::size_t size() const noexcept { return size_; }
     bool empty() const noexcept { return size_ == 0; }
+
+    std::size_t height() const {
+        std::size_t levels = 0;
+        for_each_node([&](const value_type&, std::size_t depth, TreeBranch) {
+            levels = std::max(levels, depth + 1);
+        });
+        return levels;
+    }
 
     // Rotate left children upward, then delete childless roots
     void clear() noexcept {

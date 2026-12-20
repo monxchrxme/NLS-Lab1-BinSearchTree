@@ -248,11 +248,7 @@ void print_traversals(const SearchTree<int>& tree) {
 }
 
 void print_tree_levels(const SearchTree<int>& tree) {
-    std::size_t levels = 0;
-    tree.for_each_node([&](int, std::size_t depth, TreeBranch) {
-        levels = std::max(levels, depth + 1);
-    });
-    std::cout << "Уровней: " << levels << '\n';
+    std::cout << "Уровней: " << tree.height() << '\n';
     print_structure(tree);
 }
 
