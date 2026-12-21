@@ -12,9 +12,11 @@
 TEST(Set, BasicOperationsAndValueSemantics) {
     OrderedSet<int> set;
     EXPECT_TRUE(set.empty());
+    EXPECT_EQ(set.height(), 0U);
     EXPECT_FALSE(set.find(4));
     EXPECT_TRUE(set.insert(4));
     EXPECT_FALSE(set.insert(4));
+    EXPECT_EQ(set.height(), 1U);
     ASSERT_TRUE(set.find(4));
     EXPECT_EQ(set.find(4).value().get(), 4);
     auto copy = set;
@@ -56,7 +58,9 @@ TEST(Set, IteratorsUseTreeTraversalOrders) {
 TEST(Set, RebalancePreservesContentsAndComparatorOrder) {
     OrderedSet<int> set({1, 2, 3, 4, 5, 6, 7}, std::greater<int>{});
     const auto original = set;
+    EXPECT_EQ(original.height(), 7U);
     set.rebalance();
+    EXPECT_EQ(set.height(), 3U);
     EXPECT_EQ(set, original);
     EXPECT_EQ(std::vector<int>(set.begin(), set.end()), (std::vector{7, 6, 5, 4, 3, 2, 1}));
     const auto order = set.values(TraversalOrder::breadth_first);

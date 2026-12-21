@@ -45,6 +45,7 @@ public:
 
     std::size_t size() const noexcept { return tree_.size(); }
     bool empty() const noexcept { return tree_.empty(); }
+    std::size_t height() const { return tree_.height(); }
     void clear() noexcept { tree_.clear(); }
     void rebalance() noexcept { tree_.rebalance(); }
     const Compare& key_comp() const noexcept { return tree_.key_comp(); }
